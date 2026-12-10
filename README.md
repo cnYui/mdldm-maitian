@@ -116,6 +116,12 @@ node src/hub.mjs doctor                 # 登录完检查各平台登录态和�
 
 打开向导最后给出的地址（`http://127.0.0.1:8787/?key=<web.key>`）。口令只在这次向导里出现，守护进程日志、隧道文件和飞书通知都不带。网页默认只监听本机，浏览器会记住口令。手动安装也可以：`cp config.example.json config.json` 填好后跑 `scripts/install-launchd.sh`。
 
+与 OpenChatCut 在同一台电脑运行时，可以用 `node src/hub.mjs web` 单独启动中控网页。为 `config.json` 的 `web.openChatCutToken` 设置一个随机令牌，再到 OpenChatCut 的「设置 → 发布到社交平台 → 麦田」填写相同令牌和 `web.port`。从导出弹窗送来的 MP4 会写入 `rootPath/OpenChatCut`，并在「档案」中生成抖音、小红书、B站和视频号的发布草稿。补齐文案和封面后，可让麦田填写平台发布页，最终由编辑确认发布。
+
+左上角标题可通过 `web.title` 设置。需要展示转化或销售时，可设置 `web.showConversion: true`。
+
+在「日历」点日期或「新建制作任务」，可在成片产生前安排交片日期、负责人和制作要求，并附上 Google Drive 素材文件夹。制作任务和平台发布排期共同显示在日历中，制作状态可单独更新。
+
 ### 三级上手
 
 | 级别 | 你能得到 | 要装的 | 大概时间 |

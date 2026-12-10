@@ -266,6 +266,14 @@ summary .lg{--s:24px}summary b{width:70px;font-weight:600;flex:none}summary span
 .cal-e.ok span i,.cal-lg i.ok{background:#30d158}.cal-e.sch span i,.cal-lg i.sch{background:#0a84ff}.cal-e.todo span i,.cal-lg i.todo{background:#ff9f0a}.cal-e.bad span i,.cal-lg i.bad{background:#ff3b30}.cal-e.plan span i,.cal-lg i.plan{background:transparent;box-shadow:inset 0 0 0 1.5px #8e8e93}
 .cal-e.plan{background:transparent;box-shadow:inset 0 0 0 1px rgba(0,0,0,.12)}
 .cal-lg{display:flex;gap:18px;flex-wrap:wrap;margin-top:12px;font-size:12px;color:var(--t2)}
+.production-toolbar{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:12px}
+.production-toolbar .lead,.production-form h2{margin:0}.cal-add{text-align:left;display:flex;align-items:center;gap:4px;width:100%;border:0;padding:2px 0;background:none;font:inherit;cursor:pointer}.cal-add i{margin-left:auto;color:var(--accent);font-style:normal;font-size:14px}
+.cal-e.production-task{width:100%;min-width:0;border:0;border-left:3px solid #8e54c4;background:#f7eefc;cursor:pointer;text-align:left}.production-task.done{border-left-color:var(--good);background:var(--good-bg)}.production-task.cancelled{border-left-color:var(--t3);background:var(--bg)}.production-task span{color:var(--t2)}.cal-lg i.production-color{background:#8e54c4}
+.cal-e.production-task span{display:block;white-space:normal;overflow-wrap:anywhere;line-height:1.35}
+.production-dialog{width:min(560px,calc(100% - 24px));max-height:calc(100% - 22px);border:0;color:var(--t1);padding:20px;box-shadow:var(--shadow-h)}.production-dialog::backdrop{background:#20222b70}
+.production-form,.production-form label{display:grid;gap:7px}.production-form{gap:12px}.production-form textarea{resize:vertical}.production-fields{display:grid;gap:9px;grid-template-columns:repeat(3,minmax(0,1fr))}.production-drive-link{color:var(--accent);width:fit-content}
+.production-form [hidden]{display:none}.production-task.published{border-left-color:var(--good);background:var(--good-bg)}
+@media(max-width:550px){.production-fields{grid-template-columns:1fr}.cal-add i{display:none}}
 @media (max-width:760px){.cal-d{min-height:84px;padding:5px}.cal-e img{display:none}.cal-e b{font-size:11px}.cal-e span{display:none}}
 
 /* 小鹅通销售：期间、趋势和订单使用同一份汇总。 */
@@ -291,3 +299,14 @@ summary .lg{--s:24px}summary b{width:70px;font-weight:600;flex:none}summary span
 .archive-notes input, .archive-notes textarea { box-sizing: border-box; width: 100%; font: inherit; padding: 8px; }
 .archive-notes textarea { min-height: 64px; resize: vertical; }
 .archive-notes fieldset > button { justify-self: start; }
+.top .logo{font-size:clamp(15px,1.6vw,21px);letter-spacing:0;white-space:normal;line-height:1.25}
+.publish-draft{display:grid;gap:12px;margin-top:16px}
+.publish-draft h3,.publish-draft-status{margin:0}
+.publish-draft form,.publish-draft fieldset,.publish-draft label{display:grid;gap:7px;min-width:0}
+.publish-draft fieldset{margin:0;padding:12px;border:1px solid var(--line);border-radius:12px}
+.publish-draft legend{font-weight:600}
+.publish-draft textarea{resize:vertical}
+.publish-draft-grid,.publish-draft-covers{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr));gap:12px}
+.publish-draft-covers{margin:8px 0}
+.publish-draft-status{color:var(--t2);white-space:pre-wrap}
+.publish-draft-status:empty{display:none}
