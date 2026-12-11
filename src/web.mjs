@@ -226,7 +226,7 @@ async function handle(req, res) {
   const LOGIN = W.login === 'feishu' && config.feishuWebhook;
   if (LOGIN && await handleLogin(req, res, u, send)) return;
   const cookieKey = ((req.headers.cookie || '').match(/mt_key=([^;]+)/) || [])[1];
-  if (W.key && cookieKey !== W.key && !(LOGIN && sessionOk(req)) && !(await accessEmail(req, W.access))) {
+  if (W.key && !localWebAccess(req, W) && cookieKey !== W.key && !(LOGIN && sessionOk(req)) && !(await accessEmail(req, W.access))) {
     if (u.searchParams.get('key') === W.key) return send(res, 302, '', 'text/plain', { 'set-cookie': `mt_key=${W.key}; Path=/; Max-Age=31536000; HttpOnly; SameSite=Lax`, location: '/' });
     if (LOGIN) return u.pathname.startsWith('/api/') ? send(res, 401, { error: '需要登录' }) : send(res, 302, '', 'text/plain', { location: '/login' });
     return send(res, 401, '<meta charset="utf-8"><body style="font:16px system-ui;padding:40px">需要访问口令。请用带 <code>?key=…</code> 的地址打开一次。</body>', 'text/html; charset=utf-8');
@@ -477,6 +477,19 @@ export function webListenPlan(web = {}) {
   const loopback = !host || host === '127.0.0.1' || host === 'localhost' || host === '::1';
   return loopback ? { host: '127.0.0.1', loopback6: true, open: false } : { host, loopback6: false, open: true };
 }
+
+function localWebAccess(req, web) {
+  if (web.localAccess !== true || webListenPlan(web).open) return false;
+  const { headers, socket } = req;
+  if (!['127.0.0.1', '::1'].includes(socket.remoteAddress)) return false;
+  if (Object.keys(headers).some(name => name === 'forwarded' || name.startsWith('x-forwarded-') || name === 'cf-connecting-ip' || name === 'cf-visitor')) return false;
+  const port = socket.localPort;
+  if (!['127.0.0.1:' + port, 'localhost:' + port, '[::1]:' + port].includes(headers.host)) return false;
+  if (req.method === 'GET' || req.method === 'HEAD') return true;
+  return (!headers.origin || headers.origin === 'http://' + headers.host)
+    && !['cross-site', 'same-site'].includes(headers['sec-fetch-site']);
+}
+
 export function startWeb({ standalone = false } = {}) {
   webOnly = standalone;
   const handler = (req, res) => { handle(req, res).catch((e) => { try { send(res, 500, { error: e.message }); } catch {} }); };
