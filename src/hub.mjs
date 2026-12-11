@@ -106,7 +106,7 @@ async function after(ep, pj, id, res) {
       if (got.length !== (p.topics || []).length) { setTask(ep.id, id, 'awaiting_user', `话题只识别了 ${got.length}/${p.topics.length} 个，发之前请补`); return; }
     }
     // 知乎和国内平台一样只填写。没写进 config.manual 也不走自动提交，避免误点发布。
-    if (id === 'zhihu' || config.manual.includes(id)) { setTask(ep.id, id, 'awaiting_user', pj.schedule ? '已设定时，核对后点「定时发布」' : '核对后点发布'); return; }
+    if (pj.source === 'OpenChatCut' || id === 'zhihu' || config.manual.includes(id)) { setTask(ep.id, id, 'awaiting_user', pj.schedule ? '已设定时，核对后点「定时发布」' : '核对后点发布'); return; }
     if (id === 'zsz') {
       const cs = await zszCourses(p.title);
       if (cs.length === 1) setTask(ep.id, id, cs[0].vis === 'published' ? 'published' : 'scheduled', cs[0].vis === 'published' ? '已上线' : '转码中，完成后自动上线', { url: SITE.courseUrl(cs[0]) });
@@ -644,7 +644,7 @@ try {
   }
   else if (cmd === 'followers') { await drv.ensure(); console.log(JSON.stringify(await collectFollowers(opt('--only') ? opt('--only').split(',') : null, opt('--skip') ? opt('--skip').split(',') : []), null, 1)); }
   else if (cmd === 'daemon') await daemon();
-  else if (cmd === 'web') { const { startWeb } = await import('./web.mjs'); startWeb(); await new Promise(() => {}); }
+  else if (cmd === 'web') { const { startWeb } = await import('./web.mjs'); startWeb({ standalone: true }); await new Promise(() => {}); }
   else if (cmd === 'status') {
     const list = args[1] && !args[1].startsWith('--') ? [getEpisode(args[1])].filter(Boolean) : episodes().slice(0, 5);
     if (!list.length) console.log('还没有记录');

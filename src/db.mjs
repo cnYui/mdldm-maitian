@@ -13,6 +13,8 @@ initAccountTraffic(db);
 db.exec(`
 CREATE TABLE IF NOT EXISTS episodes (id TEXT PRIMARY KEY, episode INTEGER, name TEXT, dir TEXT, schedule TEXT, created_at TEXT);
 CREATE TABLE IF NOT EXISTS tasks (episode_id TEXT, platform TEXT, state TEXT, detail TEXT, url TEXT, tab_id INTEGER, updated_at TEXT, PRIMARY KEY (episode_id, platform));
+CREATE TABLE IF NOT EXISTS production_tasks (id TEXT PRIMARY KEY, title TEXT NOT NULL, assignee TEXT NOT NULL, due_date TEXT NOT NULL, status TEXT NOT NULL, notes TEXT NOT NULL, drive_folder TEXT NOT NULL, revision INTEGER NOT NULL DEFAULT 1, created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS production_tasks_due_date ON production_tasks (due_date, created_at);
 CREATE TABLE IF NOT EXISTS metrics (day TEXT, episode_id TEXT, platform TEXT, views INTEGER, likes INTEGER, comments INTEGER, favorites INTEGER, shares INTEGER, extra TEXT, collected_at TEXT, PRIMARY KEY (day, episode_id, platform));
 CREATE TABLE IF NOT EXISTS board_records (tbl TEXT, key TEXT, record_id TEXT, PRIMARY KEY (tbl, key));
 CREATE TABLE IF NOT EXISTS site_daily (day TEXT PRIMARY KEY, reg INTEGER, vip INTEGER, orders INTEGER, revenue REAL);
@@ -26,6 +28,14 @@ CREATE TABLE IF NOT EXISTS site_channels (source TEXT PRIMARY KEY, label TEXT, r
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT);
 CREATE TABLE IF NOT EXISTS logs (id INTEGER PRIMARY KEY AUTOINCREMENT, ts TEXT, episode_id TEXT, platform TEXT, action TEXT, result TEXT);
 `);
+db.exec('BEGIN IMMEDIATE');
+try {
+  const productionColumns = new Set(db.prepare('PRAGMA table_info(production_tasks)').all().map(column => column.name));
+  for (const column of ['due_time', 'material_state', 'published_url']) {
+    if (!productionColumns.has(column)) db.exec(`ALTER TABLE production_tasks ADD COLUMN ${column} TEXT NOT NULL DEFAULT ''`);
+  }
+  db.exec('COMMIT');
+} catch (error) { db.exec('ROLLBACK'); throw error; }
 const siteColumns = new Set(db.prepare('PRAGMA table_info(site_daily)').all().map(c => c.name));
 for (const [name, type] of [['refund', 'REAL'], ['paid_users', 'INTEGER'], ['visitors', 'INTEGER']]) {
   if (!siteColumns.has(name)) db.exec(`ALTER TABLE site_daily ADD COLUMN ${name} ${type}`);

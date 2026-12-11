@@ -5,8 +5,8 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="theme-color" content="#f5f5f7">
-<title>麦田</title>
-<meta name="apple-mobile-web-app-title" content="麦田">
+<title>山东体验科技自媒体账号中控</title>
+<meta name="apple-mobile-web-app-title" content="山东体验科技自媒体账号中控">
 <link rel="apple-touch-icon" href="/static/icon-180.png">
 <link rel="icon" href="/static/icon-180.png">
 <link rel="manifest" href="/manifest.webmanifest">
@@ -17,6 +17,7 @@
 <div class="bgfx"><i></i><i></i><i></i></div>
 <div class="page" id="app"><div class="empty" style="height:60vh">加载中…</div></div>
 <script src="/static/mt.js"></script>
+<script src="/static/production-calendar.js"></script>
 <script>
 let S = null, settingsDirty = false;
 let scheduleEditor = null;
@@ -118,7 +119,6 @@ function vConvert() {
   <div class="panel" style="padding:18px 20px;line-height:1.8;font-size:14px;color:var(--t2)">
     <p style="margin:0 0 10px">有课程站、会员站或者自己的产品，就能在这里看到：哪一期、哪个平台带来了注册和付费，每期一条「播放 → 注册 → 会员 → 收入」的漏斗。</p>
     <p style="margin:0">接入方法：在 <code>config.json</code> 里配 <code>site</code>，站点提供两个只读接口，格式见 <code>src/site.mjs</code> 顶部注释；想按期看转化，站点还要记下访客第一次带来的 <code>utm_campaign</code>。</p>
-    ${O.learn ? `<p style="margin:12px 0 0">作者自己的站点怎么接、每期转化怎么看，会在会员直播课里完整讲一遍：<a href="${esc(O.learn)}" target="_blank" rel="noopener" style="color:var(--accent);font-weight:600">去知识站看看 ›</a></p>` : ''}
   </div>`;
   const d = O.site.days, ch = O.site.channels;
   if (!d.length) return `<div class="h1">转化</div><p class="lead">还没同步${esc(PN.zsz)}数据。</p>${abtn({ type: 'board' }, '现在同步', 'pri')}`;
@@ -179,42 +179,49 @@ function vSalesLegacy() {
   <div class="btns" style="margin-top:18px">${sync}${O.siteError ? `<span role="status">${esc(O.siteError)}</span>` : ''}</div>`;
 }
 
-function vCalendar() {
-  // 日历：上周、这周、下两周，每天列出这天发的期（已发布 / 已定时 / 等你点 / 计划中）
-  const DAY = 864e5, now = new Date(), dow = (now.getDay() + 6) % 7, mon0 = new Date(now.getFullYear(), now.getMonth(), now.getDate() - dow - 7);
-  const days = Array.from({ length: 28 }, (_, i) => new Date(mon0.getTime() + i * DAY)), key = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+async function vCalendar() {
+  const now = calendarDate(Date.now()), today = calendarKey(now), dow = (now.getUTCDay() + 6) % 7;
+  const mon0 = Date.parse(`${today}T00:00:00Z`) + (calendarOffset - dow - 7) * calendarDay;
+  const days = Array.from({ length: 28 }, (_, i) => new Date(mon0 + i * calendarDay));
+  const from = calendarKey(days[0]), to = calendarKey(days.at(-1));
+  const production = await api(`/api/production-tasks?from=${from}&to=${to}`).catch(e => ({ tasks: [], error: e.message }));
+  const due = new Map();
+  for (const task of production.tasks) {
+    if (!due.has(task.dueDate)) due.set(task.dueDate, []);
+    due.get(task.dueDate).push(task);
+  }
+  after = () => bindProductionCalendar(production.tasks, from, to, today, render);
   // 还在等你点发布的平台（比如公众号单独发的那一家）不跟着整期走，单独落在今天，所以期卡片只统计其余平台
   const PEND = ['awaiting_user', 'filled'];
   const st = (e) => { const live = e.tasks.filter(t => !PEND.includes(t.state)), s = live.map(t => t.state), todoN = e.tasks.length - live.length; if (!live.length) return ['todo', '等你点发布']; return s.some(x => ['failed', 'not_logged_in'].includes(x)) ? ['bad', '异常'] : s.every(x => x === 'published' || x === 'skipped') ? (todoN ? ['ok', `已发 ${s.filter(x => x === 'published').length}/${e.tasks.length} 家`] : ['ok', '已发布']) : s.some(x => x === 'published') ? ['ok', '已发 · 部分待发'] : s.some(x => x === 'planned') ? ['plan', '计划中'] : ['sch', '已定时']; };
-  const today = key(now);
-  const by = {}; for (const e of O.episodes) { const d = new Date(e.publishAt || e.schedule || e.createdAt); (by[key(d)] ||= []).push(e); }
+  const whenMs = (s) => { if (!s) return NaN; const x = String(s).replace(' ', 'T'); return Date.parse(/[zZ]$|[+-]\d\d:?\d\d$/.test(x) ? x : x + '+08:00'); };
+  const by = {}; for (const e of O.episodes) { const ts = whenMs(e.publishAt || e.schedule || e.createdAt); if (Number.isFinite(ts)) (by[calendarKey(calendarDate(ts))] ||= []).push(e); }
   // 平台级落格：等发布的放今天；已发布但不在期锚点那天的平台（比如公众号隔天单独发），按它自己的发布时间单独落一天
-  const whenMs = (s) => { if (!s) return NaN; const x = String(s).replace(' ', 'T'); return Date.parse(x); };
   for (const e of O.episodes) {
-    const aK = key(new Date(e.publishAt || e.schedule || e.createdAt));
+    const ts = whenMs(e.publishAt || e.schedule || e.createdAt), aK = Number.isFinite(ts) ? calendarKey(calendarDate(ts)) : '';
     for (const t of e.tasks) {
       const ms = whenMs(t.publishedAt);
       if (PEND.includes(t.state)) { (by[today] ||= []).push({ ...e, __solo: t }); continue; }
-      if (t.state === 'published' && Number.isFinite(ms)) { const k = key(new Date(ms)); if (k !== aK) (by[k] ||= []).push({ ...e, __solo: t }); }
+      if (t.state === 'published' && Number.isFinite(ms)) { const k = calendarKey(calendarDate(ms)); if (k !== aK) (by[k] ||= []).push({ ...e, __solo: t }); }
     }
   }
-  const upcoming = O.episodes.filter(e => e.schedule && Date.parse(e.schedule) > Date.now()).length;
-  return `<div class="h1">日历</div><p class="lead">上周到未来两周的分发安排。${upcoming ? `接下来还有 <b>${upcoming}</b> 期要发。` : '接下来没有排期，可以用 <code>hub plan</code> 把下一期放进来。'}</p>
-  <div class="panel cal"><div class="cal-h">${'一二三四五六日'.split('').map(x => `<div>周${x}</div>`).join('')}</div><div class="cal-g">${days.map(d => { const k = key(d), list = by[k] || [];
-    return `<div class="cal-d${k === today ? ' today' : ''}${d < new Date(now.getFullYear(), now.getMonth(), now.getDate()) ? ' past' : ''}"><div class="cal-n">${d.getDate() === 1 || d === days[0] ? `${d.getMonth() + 1}/` : ''}${d.getDate()}${k === today ? '<span>今天</span>' : ''}</div>
-      ${list.map(e => { const img = e.covers.length ? `<img src="/cover?id=${encodeURIComponent(e.id)}&k=${e.covers.includes('3x4') ? '3x4' : e.covers[0]}&v=${e.coverVer || ''}" alt="">` : ''; if (e.__solo) { const sv = e.__solo, pend = PEND.includes(sv.state), ms = whenMs(sv.publishedAt), at = Number.isFinite(ms) ? new Date(ms) : null, label = pend ? sv.name : (sv.publishedTitle || sv.title || sv.name); return `<a class="cal-e ${pend ? 'todo' : 'ok'}" href="#/ep/${encodeURIComponent(e.id)}" title="${esc(e.name)} · ${esc(label)}">${img}<div><b>${esc(label)}</b><span><i></i>${pend ? '等你点发布' : `${esc(sv.name)} · ${at ? pad(at.getHours()) + ':' + pad(at.getMinutes()) + ' · ' : ''}已发布`}</span></div></a>`; } const [c, t] = st(e), at = new Date(e.publishAt || e.schedule || e.createdAt);
+  return `<section id="production-calendar"><div class="production-toolbar"><div><div class="h1">日历</div><p class="lead">${from} 至 ${to} · 北京时间</p></div><div class="btns"><button type="button" class="btn" data-calendar-shift="-28">上四周</button><button type="button" class="btn" data-calendar-shift="today">今天</button><button type="button" class="btn" data-calendar-shift="28">下四周</button><button type="button" class="btn pri" data-production-date="${today}">新建制作任务</button></div></div>
+  ${production.error ? `<p role="alert">读取制作任务失败（${esc(production.error)}）</p>` : ''}
+  <div class="panel cal"><div class="cal-h">${'一二三四五六日'.split('').map(x => `<div>周${x}</div>`).join('')}</div><div class="cal-g">${days.map(d => { const k = calendarKey(d), list = by[k] || [];
+    return `<div class="cal-d${k === today ? ' today' : ''}${k < today ? ' past' : ''}"><button type="button" class="cal-n cal-add" data-production-date="${k}" aria-label="在 ${k} 新建制作任务">${d.getUTCDate() === 1 || d === days[0] ? `${d.getUTCMonth() + 1}/` : ''}${d.getUTCDate()}${k === today ? '<span>今天</span>' : ''}<i aria-hidden="true">＋</i></button>
+      ${(due.get(k) || []).map(productionTaskCard).join('')}
+      ${list.map(e => { const img = e.covers.length ? `<img src="/cover?id=${encodeURIComponent(e.id)}&k=${e.covers.includes('3x4') ? '3x4' : e.covers[0]}&v=${e.coverVer || ''}" alt="">` : ''; if (e.__solo) { const sv = e.__solo, pend = PEND.includes(sv.state), ms = whenMs(sv.publishedAt), label = pend ? sv.name : (sv.publishedTitle || sv.title || sv.name); return `<a class="cal-e ${pend ? 'todo' : 'ok'}" href="#/ep/${encodeURIComponent(e.id)}" title="${esc(e.name)} · ${esc(label)}">${img}<div><b>${esc(label)}</b><span><i></i>${pend ? '等你点发布' : `${esc(sv.name)} · ${Number.isFinite(ms) ? hm(ms) + ' · ' : ''}已发布`}</span></div></a>`; } const [c, t] = st(e), ts = whenMs(e.publishAt || e.schedule || e.createdAt);
         const pts = e.tasks.filter(x => x.state === 'published' && Number.isFinite(whenMs(x.publishedAt))).map(x => ({ p: PN[x.platform] || x.name, ms: whenMs(x.publishedAt) })).sort((a, b) => a.ms - b.ms);
-        const hm = (ms) => { const d2 = new Date(ms); return pad(d2.getHours()) + ':' + pad(d2.getMinutes()); };
-        const spanT = pts.length > 1 && hm(pts[0].ms) !== hm(pts[pts.length - 1].ms) ? hm(pts[0].ms) + '–' + hm(pts[pts.length - 1].ms) : pad(at.getHours()) + ':' + pad(at.getMinutes());
+        const spanT = pts.length > 1 && hm(pts[0].ms) !== hm(pts[pts.length - 1].ms) ? hm(pts[0].ms) + '–' + hm(pts[pts.length - 1].ms) : hm(ts);
         const tip = pts.map(x => x.p + ' ' + hm(x.ms)).join(' / ');
         return `<a class="cal-e ${c}" href="#/ep/${encodeURIComponent(e.id)}" title="${esc(e.name)}${tip ? ' · ' + esc(tip) : ''}">${img}<div><b>${esc(e.nick)}</b><span><i></i>${spanT} · ${t}${e.views > 1 ? ' · ' + fmt(e.views) : ''}</span></div></a>`; }).join('')}</div>`; }).join('')}</div></div>
-  <div class="cal-lg"><span><i class="ok"></i>已发布</span><span><i class="sch"></i>已定时</span><span><i class="todo"></i>等你点发布</span><span><i class="plan"></i>计划中</span><span><i class="bad"></i>异常</span></div>`;
+  <div class="cal-lg"><span><i class="production-color"></i>制作任务</span><span><i class="ok"></i>已发布</span><span><i class="sch"></i>已定时</span><span><i class="todo"></i>等你点发布</span><span><i class="plan"></i>计划中</span><span><i class="bad"></i>异常</span></div></section>`;
 }
 function vArchive() {
   if (!O.episodes.length) return `<div class="h1">档案</div><p class="lead">还没有登记的期数。</p>`;
   return `<div class="h1">档案</div><p class="lead">每一期发了什么、发到哪、数据怎么样。</p>
   <div class="wall">${O.episodes.map(e => `<a class="panel poster" href="#/ep/${encodeURIComponent(e.id)}"><div class="im" style="${e.covers.length ? `background-image:url('/cover?id=${encodeURIComponent(e.id)}&k=${e.covers.includes('4x3') ? '4x3' : e.covers[0]}&v=${e.coverVer || ''}')` : ''}"></div>
-    <div class="tx"><div class="ep">第 ${esc(e.episode)} 期 · ${when(e.publishAt || e.schedule || e.createdAt)}</div><h3>${esc(e.name)}</h3><div class="mt"><span class="gpill">${e.views > 1 ? fmt(e.views) + ' 播放' : '还没有播放数据'}</span><span class="gpill">${e.tasks.filter(t => t.state === 'published').length}/${e.tasks.filter(t => t.state !== 'skipped').length} 已发布</span></div></div></a>`).join('')}</div>`;
+    <div class="tx"><div class="ep">${e.episode == null ? '发布档案' : `第 ${esc(e.episode)} 期`} · ${when(e.publishAt || e.schedule || e.createdAt)}</div><h3>${esc(e.name)}</h3><div class="mt"><span class="gpill">${e.views > 1 ? fmt(e.views) + ' 播放' : '还没有播放数据'}</span><span class="gpill">${e.tasks.filter(t => t.state === 'published').length}/${e.tasks.filter(t => t.state !== 'skipped').length} 已发布</span></div></div></a>`).join('')}</div>`;
 }
 
 const archiveNotesLabel = a => [a.series, a.episode == null ? '' : `第 ${a.episode} 期`].filter(Boolean).join(' · ');
@@ -283,17 +290,74 @@ function bindArchiveNotes(id, a) {
   });
 }
 
+function publishDraftHTML(e) {
+  const draft = e.openChatCut;
+  if (!draft) return '';
+  const message = draft.preparing ? '正在填写各平台发布页…' : draft.lastAction?.done && !draft.lastAction.ok ? draft.lastAction.tail : '';
+  const locked = e.tasks.every(t => ['filled', 'awaiting_user', 'scheduled', 'published', 'skipped'].includes(t.state));
+  return `<div class="panel publish-draft"><h3>OpenChatCut 发布草稿</h3>
+    <form id="occ-publish-draft">
+      <div class="publish-draft-grid">${Object.entries(draft.platforms).map(([p, copy]) => {
+        const lockedPlatform = e.tasks.some(t => t.platform === p && ['filled', 'awaiting_user', 'scheduled', 'published', 'running'].includes(t.state));
+        return `<fieldset data-platform="${esc(p)}" ${lockedPlatform || draft.preparing ? 'disabled' : ''}><legend>${esc(PN[p] || p)}</legend>
+        <label>${p === 'channels' ? '短标题' : '标题'}<input class="inp" name="title" value="${esc(copy.title || copy.shortTitle || '')}" maxlength="80"></label>
+        <label>文案<textarea class="inp" name="body" rows="3" maxlength="2000">${esc(copy.desc || copy.body || '')}</textarea></label>
+        <label>标签（空格分隔）<input class="inp" name="tags" value="${esc((copy.tags || copy.topics || []).join(' '))}"></label></fieldset>`;
+      }).join('')}</div>
+      ${locked || draft.preparing ? '' : `<div class="publish-draft-covers">${[['16x9', '16:9 封面（B站）'], ['3x4', '3:4 封面（小红书、抖音、视频号）'], ['4x3', '4:3 封面（抖音、视频号）']].map(([ratio, label]) => `<label>${label}${draft.covers.includes(ratio) ? ' · 已添加' : ''}<input type="file" data-cover="${ratio}" accept="image/jpeg,image/png"></label>`).join('')}</div>
+      <div class="btns"><button class="btn" type="submit">保存草稿</button><button class="btn pri" type="submit" value="prepare">填写四平台发布页</button></div>`}
+      <p class="publish-draft-status" role="status">${esc(message)}</p>
+    </form></div>`;
+}
+
+function bindPublishDraft(id) {
+  const form = $('#occ-publish-draft');
+  if (!form) return;
+  form.addEventListener('input', () => { form.dataset.editing = 'true'; });
+  form.addEventListener('submit', async event => {
+    event.preventDefault();
+    const status = form.querySelector('[role="status"]'), buttons = [...form.querySelectorAll('button')];
+    buttons.forEach(button => { button.disabled = true; });
+    try {
+      const platforms = Object.fromEntries([...form.querySelectorAll('[data-platform]')].filter(row => !row.disabled)
+        .map(row => [row.dataset.platform, Object.fromEntries([...row.querySelectorAll('[name]')].map(field => [field.name, field.value]))]));
+      const covers = {};
+      for (const input of form.querySelectorAll('[data-cover]')) {
+        const file = input.files[0];
+        if (!file) continue;
+        if (file.size > 5 * 1024 ** 2) throw new Error('单张封面最大 5 MiB');
+        covers[input.dataset.cover] = await new Promise((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onload = () => resolve(reader.result);
+          reader.onerror = () => reject(new Error('读取封面失败'));
+          reader.readAsDataURL(file);
+        });
+      }
+      const prepare = event.submitter?.value === 'prepare';
+      const response = await fetch('/api/openchatcut/draft?id=' + encodeURIComponent(id), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ platforms, covers, prepare }) });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error);
+      form.dataset.editing = '';
+      toast(prepare ? '已开始填写发布页' : '草稿已保存');
+      if (prepare) poll();
+      await load();
+    } catch (error) { status.textContent = error.message; }
+    finally { buttons.forEach(button => { button.disabled = false; }); }
+  });
+}
+
 async function vEpisode(id) {
   const e = await api('/api/episode?id=' + encodeURIComponent(id)), [t1, t2] = e.name.split(/[｜|]/).map(x => x.trim());
   const a = await api('/api/archive-notes?id=' + encodeURIComponent(id)).catch(() => null);
   const todo = e.tasks.filter(t => ['awaiting_user', 'filled'].includes(t.state));
-  after = () => { const el = $('#c-line'); if (el) drawLines(el, samplesOf(e)); bindArchiveNotes(id, a); };
+  after = () => { const el = $('#c-line'); if (el) drawLines(el, samplesOf(e)); bindArchiveNotes(id, a); bindPublishDraft(id); };
   return `<a class="back" href="#/archive">‹ 档案</a>
   <div class="panel ephero">${e.covers.length ? `<img src="/cover?id=${encodeURIComponent(e.id)}&k=${e.covers.includes('4x3') ? '4x3' : e.covers[0]}&v=${e.coverVer || ''}" alt="">` : '<div></div>'}
-    <div><div class="eyebrow">第 ${esc(e.episode)} 期</div><div class="h1" style="margin:6px 0">${esc(t1)}</div>${t2 ? `<p class="lead" style="margin:0 0 14px">${esc(t2)}</p>` : ''}
+    <div><div class="eyebrow">${e.episode == null ? '发布档案' : `第 ${esc(e.episode)} 期`}</div><div class="h1" style="margin:6px 0">${esc(t1)}</div>${t2 ? `<p class="lead" style="margin:0 0 14px">${esc(t2)}</p>` : ''}
       <div style="display:flex;gap:34px;flex-wrap:wrap;margin:6px 0 16px"><div><div class="lab" style="font-size:12px;color:var(--t3)">全平台播放</div><div class="val">${e.views > 1 ? fmt(e.views) : '–'}</div></div><div><div style="font-size:12px;color:var(--t3)">互动</div><div class="val">${e.views > 1 ? fmt(e.inter) : '–'}</div></div><div><div style="font-size:12px;color:var(--t3)">互动率</div><div class="val">${e.views > 1 ? pct(e.inter, e.views, 1) : '–'}</div></div><div><div style="font-size:12px;color:var(--t3)">已发布</div><div class="val">${e.tasks.filter(t => t.state === 'published').length}/${e.tasks.length}</div></div></div>
       <dl class="kv"><dt>发布时间</dt><dd>${e.publishAt ? when(e.publishAt) : e.schedule ? when(e.schedule) : '立即发布'}${e.publishAt && e.schedule ? `<span style="color:var(--t3);font-size:12px;margin-left:8px">计划 ${when(e.schedule)}</span>` : ''}</dd>${e.durationSec ? `<dt>时长</dt><dd>${Math.floor(e.durationSec / 60)} 分 ${Math.round(e.durationSec % 60)} 秒</dd>` : ''}${e.campaign ? `<dt>链接标记</dt><dd>${esc(e.campaign)}</dd>` : ''}<dt>工程里有</dt><dd>${e.files.map(esc).join('、') || '读不到工程目录'}</dd></dl>
       <div class="btns" style="margin-top:16px">${abtn({ type: 'sync', id: e.id }, '取链接、对状态', 'pri')}${abtn({ type: 'metrics', id: e.id }, '采这一期的流量')}</div></div></div>
+  ${publishDraftHTML(e)}
   ${todo.length ? `${sec('等你点发布')}<div class="panel">${todo.map(t => `<div class="prow">${logo(t.platform)}<span class="n" style="width:auto;margin-right:auto">${esc(PN[t.platform] || t.name)}<span style="color:var(--t3);margin-left:10px;font-size:12px">${esc(t.detail)}</span></span>${abtn({ type: 'mark', id: e.id, platform: t.platform, state: 'published' }, '我已发布', '', `确认「${t.name}」已经发出去了？`)}</div>`).join('')}</div>` : ''}
   ${sec('各平台')}
   <div class="panel"><div class="tw"><table><thead><tr><th>平台</th><th>状态</th><th>发布</th><th class="n">播放</th><th class="n">赞</th><th class="n">评论</th><th class="n">收藏</th><th class="n">转发</th><th class="n">互动率</th><th></th></tr></thead><tbody>
@@ -469,7 +533,7 @@ function vSystem() {
   const dates = ps.filter(p => !p.disabled && p.day).map(p => p.day);
   const lastCheck = dates.sort((a, b) => a.localeCompare(b, 'zh-CN', { numeric: true })).at(-1);
   return `<div class="h1">系统</div><p class="lead">麦田的运行情况与账号设置。</p>
-  <div class="grid g4">${tile('守护进程', '运行中', '开机自启，崩溃自动拉起')}${tile('NAS', h.nas ? '已挂载' : '读不到', h.nas ? '工程目录可读' : '取链接和封面会失败')}${tile('专用浏览器', h.chrome ? '在线' : '没开', '各平台的登录都在这里')}${tile('平台登录', platformSummary(h), lastCheck ? `最近检查 ${esc(lastCheck)}${lastCheck === today ? '（今天）' : ''}` : '点击「检查」可查看账号登录状态')}</div>
+  <div class="grid g4">${h.webOnly ? tile('中控服务', '运行中', '当前为网页模式') : tile('守护进程', '运行中', '开机自启，崩溃自动拉起')}${tile('NAS', h.nas ? '已挂载' : '读不到', h.nas ? '工程目录可读' : '取链接和封面会失败')}${tile('专用浏览器', h.chrome ? '在线' : '没开', '各平台的登录都在这里')}${tile('平台登录', platformSummary(h), lastCheck ? `最近检查 ${esc(lastCheck)}${lastCheck === today ? '（今天）' : ''}` : '点击「检查」可查看账号登录状态')}</div>
   ${sec('平台', '登录、体检和常用操作；扫码要人在这台电脑前')}
   <div class="panel"><div class="btns" style="margin-bottom:4px">${abtn({ type: 'doctor' }, '全部检查', 'pri')}${abtn({ type: 'login' }, '打开全部登录页')}${cur ? abtn({ type: 'sync', id: cur.id }, `取「${esc(cur.nick)}」的链接`) : ''}${abtn({ type: 'metrics' }, '采流量')}${abtn({ type: 'followers' }, '采粉丝')}</div>
     ${ps.map(platformRow).join('') || '<div class="empty">没有平台</div>'}</div>
@@ -484,10 +548,10 @@ function vSystem() {
       <div class="btns"><button type="button" class="btn pri" data-fs="test">测试发送</button><button type="button" class="btn" data-fs="save" aria-label="保存飞书设置">保存</button></div>
       <label class="swrow"><input type="checkbox" class="switch" id="fs-login" ${itg().feishu.login ? 'checked' : ''} ${feishuConfigured() ? '' : 'disabled'}><span>用飞书验证码登录 <small>远程打开时推 6 位验证码，替代网页口令</small></span></label>
     </div>
-    <div class="panel">
+    ${O.showConversion !== false ? `<div class="panel">
       <div class="ph"><h3>知识站</h3><label class="swrow alone"><input type="checkbox" class="switch" id="site-on" aria-label="启用知识站集成" ${itg().site.enabled || siteOpening ? 'checked' : ''}></label></div>
       <div id="site-body">${siteBody()}</div>
-    </div>
+    </div>` : ''}
   </div>
   ${O.siteOn ? `${sec('收入来源')}<div class="panel"><div class="btns">${abtn({ type: 'board' }, `同步${esc(O.siteName || '知识站')}数据`)}</div></div>` : ''}
   ${O.actions?.length ? `<div class="panel system-actions"><h3>操作记录</h3>${O.actions.map(a => `<div class="prow"><span>${esc(a.label)}</span><span>${a.done ? (a.ok ? '完成' : '出错') : '进行中'}</span>${a.done && !a.ok ? `<span class="d">${esc(a.tail)}</span>` : ''}</div>`).join('')}</div>` : ''}
@@ -503,11 +567,13 @@ function vSystem() {
   </div>`;
 }
 
+let renderVersion = 0;
 async function render(forceSettingsRender = false) {
   captureSiteDraft(); captureFsDraft();
-  const h = location.hash || '#/traffic', key = h.startsWith('#/ep/') ? 'archive' : h.slice(2).split('/')[0], app = $('#app'); after = () => {};
+  const h = location.hash || '#/traffic', route = h.slice(2).split('/')[0], key = h.startsWith('#/ep/') ? 'archive' : route === 'convert' && O?.showConversion === false ? 'traffic' : route, app = $('#app'); after = () => {};
   const editingSystem = () => key === 'system' && !forceSettingsRender && ((settingsDirty && $('#settings-form')) || (scheduleEditor && $('#schedule-form')));
-  if (!O || editingSystem()) return;
+  if (!O || editingSystem() || (h.startsWith('#/ep/') && $('#occ-publish-draft')?.dataset?.editing === 'true' && app.dataset.view === h)) return;
+  const version = ++renderVersion;
   let body;
   try {
     if (key === 'system') {
@@ -516,20 +582,21 @@ async function render(forceSettingsRender = false) {
         if (!settingsDirty) S = Array.isArray(settings?.bilibiliAccounts) ? settings : null;
       }
     }
-    body = h.startsWith('#/ep/') ? await vEpisode(decodeURIComponent(h.slice(5))) : ({ traffic: vTraffic, calendar: vCalendar, convert: vConvert, archive: vArchive, system: vSystem }[key] || vTraffic)();
+    body = h.startsWith('#/ep/') ? await vEpisode(decodeURIComponent(h.slice(5))) : await ({ traffic: vTraffic, calendar: vCalendar, convert: vConvert, archive: vArchive, system: vSystem }[key] || vTraffic)();
   } catch (e) { body = `<div class="empty" style="height:40vh">出错了：${esc(e.message)}</div>`; }
-  if (h !== (location.hash || '#/traffic')) return;
+  if (version !== renderVersion || h !== (location.hash || '#/traffic')) return;
   if (editingSystem()) return;
   const visibleForm = $('#settings-form');
   if (key !== 'system' && settingsDirty && visibleForm) S = { ...S, ...readSettings(visibleForm) };
   const accountSettingsOpen = key === 'system' && $('#account-settings')?.open;
   app.innerHTML = topbar(O, key) + body;
+  if (app.dataset) app.dataset.view = h;
   if (accountSettingsOpen && $('#account-settings')) $('#account-settings').open = true;
   after();
   if (fsDraft != null) { const wh = $('#fs-webhook'); if (wh) wh.value = fsDraft; }
 }
 async function load() {
-  try { captureSiteDraft(); captureFsDraft(); O = await api('/api/overview'); I = await api('/api/integrations').catch(() => null); const off = offPlatforms(O.health); PL = PL_ALL.filter(p => !off.has(p) && ((O.siteOn && !O.siteSalesOnly) || p !== 'zsz')); if (O.siteOn) { if (O.siteName) PN.zsz = O.siteName; if (O.siteLogo) LOGO.zsz = { img: '/site-logo' }; } F = {}; for (const r of O.followers) (F[r.platform] ||= {})[r.day] = r.total; noteDoctorDone(O.health); await render(); }
+  try { captureSiteDraft(); captureFsDraft(); O = await api('/api/overview'); if (O.showConversion === false) O.siteOn = false; if (O.webTitle) document.title = O.webTitle; I = await api('/api/integrations').catch(() => null); const off = offPlatforms(O.health); PL = PL_ALL.filter(p => !off.has(p) && ((O.siteOn && !O.siteSalesOnly) || p !== 'zsz')); if (O.siteOn) { if (O.siteName) PN.zsz = O.siteName; if (O.siteLogo) LOGO.zsz = { img: '/site-logo' }; } F = {}; for (const r of O.followers) (F[r.platform] ||= {})[r.day] = r.total; noteDoctorDone(O.health); await render(); }
   catch (e) { if (!O) $('#app').innerHTML = `<div class="empty" style="height:60vh">连不上麦田服务（${esc(e.message)}）</div>`; }
   await refreshAccountTraffic();
 }

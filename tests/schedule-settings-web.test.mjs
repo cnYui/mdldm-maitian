@@ -12,12 +12,15 @@ test('schedule settings validate and persist atomically, preserve other settings
   fs.writeFileSync(configFile, JSON.stringify(original));
   process.env.MAITIAN_CONFIG = configFile;
   process.env.MAITIAN_DB = path.join(dir, 'hub.db');
-  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
-
   const { startWeb } = await import('../src/web.mjs');
+  const { db } = await import('../src/db.mjs');
   const server = startWeb();
+  t.after(async () => {
+    await new Promise(resolve => server.close(resolve));
+    db.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
   await once(server, 'listening');
-  t.after(() => new Promise(resolve => server.close(resolve)));
   const base = 'http://127.0.0.1:' + server.address().port;
   const url = base + '/api/schedules';
   const headers = { cookie: 'mt_key=' + original.web.key, 'content-type': 'application/json' };

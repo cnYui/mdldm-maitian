@@ -11,9 +11,13 @@ import { review } from './review.mjs';
 import { accessEmail } from './access.mjs';
 import { readArchiveNotes, saveArchiveNotes } from './archive-notes.mjs';
 import { initLogin, sessionOk, handleLogin } from './login.mjs';
+import { getProductionTask, listProductionTasks, saveProductionTask } from './production-tasks.mjs';
+import { importOpenChatCutVideo, openChatCutAuthorized, OPENCHATCUT_PLATFORMS, saveOpenChatCutCopy } from './openchatcut-import.mjs';
 
 const DIR = path.dirname(fileURLToPath(import.meta.url)), ROOT = path.resolve(DIR, '..');
 let W = config.web || { port: 8787, key: '' };
+let webOnly = false;
+const webTitle = () => W.title || '山东体验科技自媒体账号中控';
 const send = (res, code, body, type = 'application/json; charset=utf-8', extra = {}) => { res.writeHead(code, { 'content-type': type, 'cache-control': 'no-store', ...extra }); res.end(typeof body === 'string' || Buffer.isBuffer(body) ? body : JSON.stringify(body)); };
 const readPj = (dir) => { try { return JSON.parse(fs.readFileSync(path.join(dir, 'publish.json'), 'utf8')); } catch { return null; } };
 const short = (n) => n.split(/[｜|]/)[0].trim();
@@ -69,6 +73,12 @@ function episodeView(ep, full = false) {
   const out = { id: ep.id, episode: ep.episode, name: ep.name, short: short(ep.name), nick: nickOf(ep.name, pj), schedule: ep.schedule, publishAt, createdAt: ep.created_at, dir: ep.dir,
     campaign: (JSON.stringify(pj.platforms).match(/utm_campaign=([\w-]+)/) || [])[1] || '', covers, coverVer, durationSec: pj.durationSec || 0, tasks, views, inter };
   if (full) {
+    const current = readPj(ep.dir);
+    if (current?.source === 'OpenChatCut') {
+      out.openChatCut = { platforms: current.platforms, covers: Object.keys(current.covers || {}),
+        preparing: actions.some(a => a.type === 'prepareOpenChatCut' && a.episodeId === ep.id && !a.done),
+        lastAction: actions.findLast(a => a.type === 'prepareOpenChatCut' && a.episodeId === ep.id) || null };
+    }
     out.logs = recentLogs(ep.id, 200);
     out.metrics = db.prepare('SELECT day, platform, views, likes, comments, favorites, shares FROM metrics WHERE episode_id=? ORDER BY day').all(ep.id);
     out.snapshotAt = snap && snap.taken_at;
@@ -173,6 +183,31 @@ const rollbackConfig = (backup) => { for (const k of Object.keys(config)) delete
 
 async function handle(req, res) {
   const u = new URL(req.url, 'http://x');
+  if (u.pathname === '/api/openchatcut/production-tasks') {
+    const token = process.env.MAITIAN_OPENCHATCUT_TOKEN || W.openChatCutToken;
+    if (!openChatCutAuthorized(req, token)) return send(res, 401, { error: '麦田接入令牌无效' });
+    const id = u.searchParams.get('id');
+    try {
+      if (req.method === 'GET') return id ? send(res, 200, getProductionTask(id)) : send(res, 200, { tasks: listProductionTasks(u.searchParams.get('from'), u.searchParams.get('to')) });
+      if (req.method !== 'POST') return send(res, 405, { error: '请求方法不支持' }, undefined, { allow: 'GET, POST' });
+      if (!/^application\/json(?:\s*;|$)/i.test(req.headers['content-type'] || '')) return send(res, 415, { error: '请发送 JSON' });
+      const body = await readJson(req);
+      return send(res, id ? 200 : 201, saveProductionTask(id, id ? { ...getProductionTask(id), ...body, revision: body?.revision } : body, u.searchParams.get('createId')));
+    } catch (error) { return send(res, error.status || 500, { error: error.status ? error.message : '无法读取或保存制作任务' }); }
+  }
+  if (u.pathname === '/api/openchatcut/import') {
+    const token = process.env.MAITIAN_OPENCHATCUT_TOKEN || W.openChatCutToken;
+    if (!openChatCutAuthorized(req, token)) return send(res, 401, { error: '麦田接入令牌无效' });
+    if (req.method === 'HEAD') return send(res, 204, '');
+    if (req.method !== 'PUT') return send(res, 405, { error: '请求方法不支持' });
+    try {
+      const imported = await importOpenChatCutVideo(req, config.rootPath, u.searchParams.get('id') || '', u.searchParams.get('name') || '');
+      return send(res, imported.created ? 201 : 200, { id: imported.id });
+    } catch (error) {
+      req.resume();
+      return send(res, error.status || 500, { error: error.status ? error.message : '无法写入麦田发布目录，请检查磁盘空间和权限' });
+    }
+  }
   // 访问控制：前面挂了 Cloudflare Access（邮箱验证码）就认它的登录凭证；否则用口令（第一次带 ?key= 进来，之后用 cookie）
   if (/^\/static\/icon-\d+\.png$/.test(u.pathname)) return send(res, 200, fs.readFileSync(path.join(DIR, 'web', path.basename(u.pathname))), 'image/png', { 'cache-control': 'max-age=86400' });   // 主屏幕图标不用登录
   if (u.pathname === '/api/widget/img') {   // 小组件图片：头像（config.web.avatar）或最新一期封面缩略图，同一个只读口令
@@ -186,12 +221,12 @@ async function handle(req, res) {
   }
   if (u.pathname === '/api/widget/code') return W.widgetToken && tokenEq(u.searchParams.get('t'), W.widgetToken) ? send(res, 200, widgetScript(req, 'maitian-widget.js'), 'text/javascript; charset=utf-8') : send(res, 401, '');   // 加载器每次刷新来取最新代码
   if (u.pathname === '/api/widget') return W.widgetToken && tokenEq(u.searchParams.get('t') || req.headers['x-widget-token'], W.widgetToken) ? send(res, 200, widgetData()) : send(res, 401, { error: '小组件口令不对' });
-  if (u.pathname === '/manifest.webmanifest') return send(res, 200, { name: config.name || '麦田', short_name: config.name || '麦田', start_url: '/', display: 'standalone', background_color: '#efe7d8', theme_color: '#efe7d8', icons: [{ src: '/static/icon-512.png', sizes: '512x512', type: 'image/png' }] }, 'application/manifest+json');
+  if (u.pathname === '/manifest.webmanifest') return send(res, 200, { name: webTitle(), short_name: webTitle(), start_url: '/', display: 'standalone', background_color: '#efe7d8', theme_color: '#efe7d8', icons: [{ src: '/static/icon-512.png', sizes: '512x512', type: 'image/png' }] }, 'application/manifest+json');
   // 飞书验证码登录（config.web.login = "feishu"）：/login 页面和接口不需要先登录
   const LOGIN = W.login === 'feishu' && config.feishuWebhook;
   if (LOGIN && await handleLogin(req, res, u, send)) return;
   const cookieKey = ((req.headers.cookie || '').match(/mt_key=([^;]+)/) || [])[1];
-  if (W.key && cookieKey !== W.key && !(LOGIN && sessionOk(req)) && !(await accessEmail(req, W.access))) {
+  if (W.key && !localWebAccess(req, W) && cookieKey !== W.key && !(LOGIN && sessionOk(req)) && !(await accessEmail(req, W.access))) {
     if (u.searchParams.get('key') === W.key) return send(res, 302, '', 'text/plain', { 'set-cookie': `mt_key=${W.key}; Path=/; Max-Age=31536000; HttpOnly; SameSite=Lax`, location: '/' });
     if (LOGIN) return u.pathname.startsWith('/api/') ? send(res, 401, { error: '需要登录' }) : send(res, 302, '', 'text/plain', { location: '/login' });
     return send(res, 401, '<meta charset="utf-8"><body style="font:16px system-ui;padding:40px">需要访问口令。请用带 <code>?key=…</code> 的地址打开一次。</body>', 'text/html; charset=utf-8');
@@ -224,6 +259,18 @@ async function handle(req, res) {
       return e instanceof InvalidBilibiliAccounts ? send(res, 400, { error: e.message }) : send(res, 500, { error: '保存 B 站账号失败' });
     }
   }
+  if (u.pathname === '/api/production-tasks') {
+    if (!W.key && !(LOGIN && sessionOk(req)) && !(await accessEmail(req, W.access))) return send(res, 401, { error: '请先登录麦田' });
+    try {
+      if (req.method === 'GET') return send(res, 200, { tasks: listProductionTasks(u.searchParams.get('from'), u.searchParams.get('to')) });
+      if (req.method !== 'POST') return send(res, 405, { error: '请求方法不支持' }, undefined, { allow: 'GET, POST' });
+      const protocol = req.headers['x-forwarded-proto'] || (req.socket.encrypted || /https/.test(req.headers['cf-visitor'] || '') ? 'https' : 'http');
+      if (['same-site', 'cross-site'].includes(req.headers['sec-fetch-site']) || (req.headers.origin && req.headers.origin !== `${protocol}://${req.headers.host}`)) return send(res, 403, { error: '不接受其他网站发起的操作' });
+      if (!/^application\/json(?:\s*;|$)/i.test(req.headers['content-type'] || '')) return send(res, 415, { error: '请发送 JSON' });
+      const id = u.searchParams.get('id');
+      return send(res, id ? 200 : 201, saveProductionTask(id, await readJson(req)));
+    } catch (error) { return send(res, error.status || 500, { error: error.status ? error.message : '无法读取或保存制作任务' }); }
+  }
   if (u.pathname.startsWith('/static/')) { const f = path.join(DIR, 'web', path.basename(u.pathname)); if (!/\.(css|js|png)$/.test(f) || !fs.existsSync(f)) return send(res, 404, ''); return send(res, 200, fs.readFileSync(f), f.endsWith('.css') ? 'text/css; charset=utf-8' : f.endsWith('.png') ? 'image/png' : 'text/javascript; charset=utf-8'); }
   if (u.pathname === '/p') return send(res, 200, fs.readFileSync(path.join(DIR, 'web', 'pages.html')), 'text/html; charset=utf-8');
   if (u.pathname === '/board') return send(res, 200, fs.readFileSync(path.join(DIR, 'web', 'board.html')), 'text/html; charset=utf-8');
@@ -240,14 +287,39 @@ async function handle(req, res) {
       orders: readable ? db.prepare('SELECT id,title,amount,status,time,kind FROM site_orders ORDER BY time DESC,id DESC LIMIT 10').all() : [],
       syncedAt: readable && getMeta('siteLiveSyncedAt'), ordersSyncedAt: readable && getMeta('siteOrdersSyncedAt'), error: getMeta('siteError'), ordersError: getMeta('siteOrdersError') }) : null;
     const episodeRows = episodes().sort((a, b) => (b.episode || 0) - (a.episode || 0)).map(e => episodeView(e));
-    return send(res, 200, { name: config.name || '麦田', siteOn: !!SITE, siteSalesOnly: salesOnly, siteSyncedAt: SITE ? getMeta('siteSyncedAt') : '', siteError: SITE ? getMeta('siteError') : '', learn: learnOn(config) ? learnUrl('maitian-board') : '', siteName: SITE ? SITE.name : '', siteLogo: !!(SITE && config.site.logo), board: config.board && config.board.url, driver: config.driver,
+    return send(res, 200, { name: config.name || '麦田', webTitle: webTitle(), showConversion: W.showConversion === true, siteOn: !!SITE, siteSalesOnly: salesOnly, siteSyncedAt: SITE ? getMeta('siteSyncedAt') : '', siteError: SITE ? getMeta('siteError') : '', learn: learnOn(config) ? learnUrl('maitian-board') : '', siteName: SITE ? SITE.name : '', siteLogo: !!(SITE && config.site.logo), board: config.board && config.board.url, driver: config.driver,
       episodes: episodes().sort((a, b) => (b.episode || 0) - (a.episode || 0)).map(e => episodeView(e)), actions: actions.slice(-8).reverse(),
       site: { days: siteDays, channels: readable && !salesOnly ? db.prepare('SELECT * FROM site_channels ORDER BY revenue DESC').all() : [],
         campaigns: readable && !salesOnly ? db.prepare('SELECT * FROM site_campaigns ORDER BY reg DESC').all() : [], campaignsOn: SITE && !salesOnly && getMeta('siteCampaigns') === 'on', ...(sales && { sales }) },
       metrics: db.prepare('SELECT day, episode_id, platform, views, likes, comments, favorites, shares FROM metrics ORDER BY day').all(),
       followers: db.prepare("SELECT day, platform, total, gain, loss, source FROM followers WHERE day >= date('now','localtime','-40 day') ORDER BY day").all(),
       samples: db.prepare('SELECT ts, episode_id, platform, views FROM samples ORDER BY ts').all(),
-      feed: feed(), health: { nas: fs.existsSync(config.rootPath), chrome: await chromeUp(), metricsDay: getMeta('metricsDay') || '', doctorDay: getMeta('doctorDay') || '', platforms: platformList() }, now: new Date().toISOString() });
+      feed: feed(), health: { webOnly, nas: fs.existsSync(config.rootPath), chrome: await chromeUp(), metricsDay: getMeta('metricsDay') || '', doctorDay: getMeta('doctorDay') || '', platforms: platformList() }, now: new Date().toISOString() });
+  }
+  if (u.pathname === '/api/openchatcut/draft' && req.method === 'POST') {
+    const protocol = req.headers['x-forwarded-proto'] || (req.socket.encrypted || /https/.test(req.headers['cf-visitor'] || '') ? 'https' : 'http');
+    if (req.headers['sec-fetch-site'] === 'cross-site' || (req.headers.origin && req.headers.origin !== `${protocol}://${req.headers.host}`)) return send(res, 403, { error: '不接受其他网站发起的操作' });
+    if (!W.key && !(LOGIN && sessionOk(req)) && !(await accessEmail(req, W.access))) return send(res, 401, { error: '请先登录麦田' });
+    if (!/^application\/json(?:\s*;|$)/i.test(req.headers['content-type'] || '')) return send(res, 415, { error: '请发送 JSON' });
+    const ep = getEpisode(u.searchParams.get('id')), project = ep && readPj(ep.dir);
+    if (project?.source !== 'OpenChatCut') return send(res, 404, { error: '找不到 OpenChatCut 草稿' });
+    const a = await readJson(req, 22 * 1024 ** 2);
+    if (!a || typeof a !== 'object' || Array.isArray(a)) return send(res, 400, { error: '发布草稿格式不对' });
+    if (actions.some(x => !x.done && (a.prepare || x.episodeId === ep.id))) return send(res, 409, { error: '上一个操作还在跑，等它结束' });
+    if (a.prepare && !OPENCHATCUT_PLATFORMS.some(id => config.batches?.flat().includes(id) && !config.disabled?.includes(id))) return send(res, 409, { error: '请先在麦田启用要发布的平台' });
+    try { saveOpenChatCutCopy(ep, project, a); }
+    catch (error) { return send(res, error.status || 500, { error: error.status ? error.message : '无法保存发布草稿' }); }
+    if (!a.prepare) return send(res, 200, { ok: true });
+    const rec = { type: 'prepareOpenChatCut', episodeId: ep.id, label: `填写发布页 · ${ep.name}`, startedAt: new Date().toISOString(), done: false, ok: null, tail: '' };
+    actions.push(rec);
+    while (actions.length > 32 && actions[0].done) actions.shift();
+    const child = spawn(process.execPath, [path.join(DIR, 'hub.mjs'), 'run', ep.dir, '--only', OPENCHATCUT_PLATFORMS.join(',')], { cwd: ROOT, env: { ...process.env, HUB_NO_WEB: '1' } });
+    const output = data => { rec.tail = (rec.tail + data).slice(-1800); };
+    child.stdout.on('data', output); child.stderr.on('data', output);
+    const finish = ok => { rec.done = true; rec.ok = ok; rec.endedAt = new Date().toISOString(); };
+    child.on('error', e => { output(e.message); finish(false); });
+    child.on('close', code => finish(code === 0));
+    return send(res, 202, { ok: true });
   }
   if (u.pathname === '/site-logo') { const f = SITE && config.site.logo && path.resolve(ROOT, config.site.logo); return f && fs.existsSync(f) ? send(res, 200, fs.readFileSync(f), /\.svg$/.test(f) ? 'image/svg+xml' : /\.jpe?g$/.test(f) ? 'image/jpeg' : 'image/png', { 'cache-control': 'max-age=3600' }) : send(res, 404, ''); }
   if (u.pathname === '/api/archive-notes') {
@@ -405,7 +477,21 @@ export function webListenPlan(web = {}) {
   const loopback = !host || host === '127.0.0.1' || host === 'localhost' || host === '::1';
   return loopback ? { host: '127.0.0.1', loopback6: true, open: false } : { host, loopback6: false, open: true };
 }
-export function startWeb() {
+
+function localWebAccess(req, web) {
+  if (web.localAccess !== true || webListenPlan(web).open) return false;
+  const { headers, socket } = req;
+  if (!['127.0.0.1', '::1'].includes(socket.remoteAddress)) return false;
+  if (Object.keys(headers).some(name => name === 'forwarded' || name.startsWith('x-forwarded-') || name === 'cf-connecting-ip' || name === 'cf-visitor')) return false;
+  const port = socket.localPort;
+  if (!['127.0.0.1:' + port, 'localhost:' + port, '[::1]:' + port].includes(headers.host)) return false;
+  if (req.method === 'GET' || req.method === 'HEAD') return true;
+  return (!headers.origin || headers.origin === 'http://' + headers.host)
+    && !['cross-site', 'same-site'].includes(headers['sec-fetch-site']);
+}
+
+export function startWeb({ standalone = false } = {}) {
+  webOnly = standalone;
   const handler = (req, res) => { handle(req, res).catch((e) => { try { send(res, 500, { error: e.message }); } catch {} }); };
   const peers = [];
   const srv = http.createServer(handler);

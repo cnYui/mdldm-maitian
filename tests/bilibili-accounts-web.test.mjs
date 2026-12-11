@@ -17,9 +17,11 @@ test('account editor is authenticated and only saves validated Bilibili account 
   };
   fs.writeFileSync(process.env.MAITIAN_CONFIG, JSON.stringify(seed));
   const { startWeb } = await import('../src/web.mjs');
+  const { db } = await import('../src/db.mjs');
   const server = startWeb();
   t.after(async () => {
     await new Promise(resolve => server.close(resolve));
+    db.close();
     fs.rmSync(tmp, { recursive: true, force: true });
   });
   await once(server, 'listening');
